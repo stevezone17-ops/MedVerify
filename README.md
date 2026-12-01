@@ -20,8 +20,11 @@ MedVerify is a production-grade pharmaceutical verification platform designed to
 MedVerify provides a fully automated, single-command launcher that handles environment validation, Python virtual environment creation/verification, dependency installation, backend readiness checks, and frontend startup without manual `Activate.ps1` activation:
 
 ```bat
-:: First-time or daily startup (opens http://127.0.0.1:5173 in default browser)
+:: Option A: Windows one-command launcher (opens http://127.0.0.1:5173 in browser)
 .\start.bat
+
+:: Option B: Cross-platform unified launcher from project root (stops both on Ctrl+C)
+npm run dev
 
 :: Headless startup (without opening browser)
 .\start.bat -NoBrowser
@@ -35,6 +38,11 @@ MedVerify provides a fully automated, single-command launcher that handles envir
 :: Full environment & connectivity diagnostics
 .\diagnose.bat
 ```
+
+### Development Demo Accounts (Non-Production)
+Demo accounts are automatically and idempotently initialized on startup when `APP_ENV` is not `production` (or when `ENABLE_DEMO_AUTH=true`):
+- **Administrator**: `admin@medverify.demo` / `admin123`
+- **Regular User / Pharmacist**: `user@medverify.demo` / `user123`
 
 ### First-Time Installation
 1. Ensure **Python 3.10+** and **Node.js 18+** are installed and available on `PATH`.

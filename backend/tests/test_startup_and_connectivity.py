@@ -118,6 +118,41 @@ def test_admin_and_user_login_and_invalid_credentials(client):
     assert bad_resp.status_code == 401
 
 
+def test_login_handles_incomplete_profile_name_without_500(client):
+    """Ensure a user record with name=None/full_name=None never causes an HTTP 500 ValidationError."""
+    from app.services.auth_service import hash_password
+    fake_user = {
+        "id": "usr_incomplete",
+        "name": None,
+        "full_name": None,
+        "email": "incomplete@medverify.demo",
+        "password_hash": hash_password("secret123"),
+        "role": "user",
+        "status": "active",
+    }
+    with patch("app.routes.auth.profiles_repo.get_by_email", return_value=fake_user):
+        resp = client.post("/api/auth/login", json={"email": "incomplete@medverify.demo", "password": "secret123"})
+        assert resp.status_code == 200
+        assert resp.json()["user"]["name"] == "incomplete"
+
+
+def test_demo_auth_disabled_in_production_unless_explicit(client):
+    """Demo accounts must be rejected with 403 in production unless ENABLE_DEMO_AUTH=true."""
+    from app.config import settings
+    with patch.object(settings, "app_env", "production"):
+        resp = client.post("/api/auth/login", json={"email": "admin@medverify.demo", "password": "admin123"})
+        assert resp.status_code == 403
+
+
+def test_ensure_demo_accounts_is_idempotent():
+    """Calling ensure_demo_accounts repeatedly does not duplicate demo users."""
+    from app.services.auth_service import ensure_demo_accounts
+    res1 = ensure_demo_accounts()
+    res2 = ensure_demo_accounts()
+    assert res2["created"] == 0
+    assert res2["existing"] == 2
+
+
 def test_canonical_medicine_verification_workflow(client):
     """Verify core GS1 medicine verification still works end-to-end."""
     resp = client.post(
