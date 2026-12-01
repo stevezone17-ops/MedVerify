@@ -15,6 +15,7 @@ from pymongo.errors import PyMongoError
 from app.config import settings
 from app.database import ensure_indexes_with_retry, check_database_health, close_client
 from app.routes import verification, history, medicines, auth, admin, user, reports, cabinet, notifications, ai, image_verification
+from app.services.auth_service import ensure_demo_accounts
 
 # ---------------------------------------------------------------------------
 # Centralized File + Console Logging (<project_root>/logs/backend.log)
@@ -68,6 +69,9 @@ async def lifespan(app: FastAPI):
     if db_ok:
         _service_init_state["database"] = "connected"
         logger.info("Database indexes successfully verified (attempts=%d).", attempts)
+        if settings.is_demo_enabled():
+            demo_res = ensure_demo_accounts()
+            logger.info("Demo account check: created=%d, existing=%d", demo_res["created"], demo_res["existing"])
     else:
         _service_init_state["database"] = "degraded"
         logger.warning(
@@ -124,6 +128,20 @@ async def pymongo_exception_handler(request: Request, exc: PyMongoError):
             "status": "error",
             "error": "database_unavailable",
             "detail": "MedVerify database service is temporarily unavailable. Please retry in a moment.",
+        },
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    """Log unexpected errors securely without exposing internal tracebacks or secrets."""
+    logger.exception("Unhandled server exception on %s %s", request.method, request.url.path)
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content={
+            "status": "error",
+            "error": "internal_server_error",
+            "detail": "An unexpected internal server error occurred. Please try again or check backend logs.",
         },
     )
 

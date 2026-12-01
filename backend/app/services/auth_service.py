@@ -133,3 +133,42 @@ def require_admin(user: dict = Depends(get_current_user)) -> dict:
 
 def require_authenticated_user(user: dict = Depends(get_current_user)) -> dict:
     return user
+
+
+def ensure_demo_accounts() -> dict[str, int]:
+    """Safely and idempotently ensure development demo accounts exist without overwriting existing users."""
+    if not settings.is_demo_enabled():
+        return {"created": 0, "existing": 0}
+
+    demo_accounts = [
+        {
+            "id": "user_admin01",
+            "name": "Admin User",
+            "email": "admin@medverify.demo",
+            "password_hash": hash_password("admin123"),
+            "role": "admin",
+            "status": "active",
+        },
+        {
+            "id": "user_demo01",
+            "name": "Demo Pharmacist",
+            "email": "user@medverify.demo",
+            "password_hash": hash_password("user123"),
+            "role": "user",
+            "status": "active",
+        },
+    ]
+
+    created = 0
+    existing = 0
+    for acct in demo_accounts:
+        try:
+            found = profiles_repo.get_by_email(acct["email"])
+            if found:
+                existing += 1
+            else:
+                profiles_repo.create_user(acct)
+                created += 1
+        except Exception as exc:
+            logger.warning("Failed idempotent demo account check for %s: %s", acct["email"], exc)
+    return {"created": created, "existing": existing}
