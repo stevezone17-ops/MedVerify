@@ -19,12 +19,16 @@ class Settings(BaseSettings):
     mongodb_uri: str = "mongodb://localhost:27017"
     database_name: str = "medicine_verification"
 
+    # Server Endpoint Configuration
+    backend_host: str = "127.0.0.1"
+    backend_port: int = 8001
+
     # Security & CORS
     jwt_secret: str = "dev_secret_replace_in_production"
     jwt_algorithm: str = "HS256"
     jwt_expiry_minutes: int = 60
-    frontend_url: str = "http://localhost:5173"
-    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000"
+    frontend_url: str = "http://127.0.0.1:5173"
+    cors_origins: str = "http://127.0.0.1:5173,http://localhost:5173,http://localhost:3000,http://127.0.0.1:3000"
 
     # Google Gemini API Configuration (Official google-genai SDK)
     gemini_api_key: str = ""
