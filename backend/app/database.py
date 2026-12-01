@@ -129,3 +129,26 @@ def ensure_indexes() -> bool:
     except Exception as exc:
         logger.warning("Could not initialize MongoDB indexes during startup: %s", exc)
         return False
+
+
+def ensure_indexes_with_retry(max_retries: int = 3, base_delay: float = 0.5) -> tuple[bool, int]:
+    """Attempt index initialization with bounded exponential backoff.
+
+    Returns (success, attempts_made). Prevents infinite retry loops on startup.
+    """
+    attempts = 0
+    for attempt in range(max_retries):
+        attempts = attempt + 1
+        if ensure_indexes():
+            return True, attempts
+        close_client()
+        if attempt < max_retries - 1:
+            delay = min(base_delay * (2 ** attempt), 4.0)
+            logger.info(
+                "Retrying MongoDB index initialization in %.1fs (attempt %d/%d)...",
+                delay,
+                attempts + 1,
+                max_retries,
+            )
+            time.sleep(delay)
+    return False, attempts

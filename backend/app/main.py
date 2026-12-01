@@ -1,6 +1,8 @@
 """FastAPI application entry point."""
 
 import logging
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -11,23 +13,66 @@ from fastapi.responses import JSONResponse
 from pymongo.errors import PyMongoError
 
 from app.config import settings
-from app.database import ensure_indexes, check_database_health, close_client
+from app.database import ensure_indexes_with_retry, check_database_health, close_client
 from app.routes import verification, history, medicines, auth, admin, user, reports, cabinet, notifications, ai, image_verification
+
+# ---------------------------------------------------------------------------
+# Centralized File + Console Logging (<project_root>/logs/backend.log)
+# ---------------------------------------------------------------------------
+
+_PROJECT_ROOT = Path(__file__).resolve().parents[2]
+_LOGS_DIR = _PROJECT_ROOT / "logs"
+_LOGS_DIR.mkdir(parents=True, exist_ok=True)
+_BACKEND_LOG_FILE = _LOGS_DIR / "backend.log"
+
+_root_logger = logging.getLogger("medverify")
+if not _root_logger.handlers:
+    _root_logger.setLevel(logging.INFO)
+    _formatter = logging.Formatter(
+        "%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+    try:
+        _file_handler = RotatingFileHandler(
+            _BACKEND_LOG_FILE,
+            maxBytes=2 * 1024 * 1024,
+            backupCount=3,
+            encoding="utf-8",
+        )
+        _file_handler.setFormatter(_formatter)
+        _root_logger.addHandler(_file_handler)
+    except Exception:
+        pass
+    _stream_handler = logging.StreamHandler()
+    _stream_handler.setFormatter(_formatter)
+    _root_logger.addHandler(_stream_handler)
 
 logger = logging.getLogger("medverify")
 _app_start_time = time.time()
+_service_init_state = {
+    "api": "initializing",
+    "database": "initializing",
+    "auth": "ready",
+    "verification_engine": "ready",
+    "startup_attempts": 0,
+}
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Run startup tasks before the app begins serving requests."""
-    logger.info("Initializing MedVerify backend service...")
-    db_ok = ensure_indexes()
+    logger.info("Initializing MedVerify backend service (version=1.0.0)...")
+    _service_init_state["api"] = "ready"
+    db_ok, attempts = ensure_indexes_with_retry(max_retries=3, base_delay=0.5)
+    _service_init_state["startup_attempts"] = attempts
     if db_ok:
-        logger.info("Database indexes successfully verified.")
+        _service_init_state["database"] = "connected"
+        logger.info("Database indexes successfully verified (attempts=%d).", attempts)
     else:
+        _service_init_state["database"] = "degraded"
         logger.warning(
-            "MongoDB unavailable during startup. MedVerify starting in degraded mode; will reconnect automatically."
+            "MongoDB unavailable after %d startup attempts. MedVerify starting in degraded mode; will reconnect automatically.",
+            attempts,
         )
     yield
     logger.info("Shutting down MedVerify backend service...")
@@ -108,12 +153,20 @@ app.include_router(image_verification.router)
 @app.get("/api/health", tags=["Health"])
 def health():
     """General health status."""
-    db_ok, _, _ = check_database_health()
+    db_ok, db_detail, latency_ms = check_database_health()
     return {
         "status": "ok" if db_ok else "degraded",
         "service": "medverify-api",
         "version": "1.0.0",
         "database": "connected" if db_ok else "disconnected",
+        "latency_ms": latency_ms,
+        "services": {
+            "api": "ready",
+            "database": "connected" if db_ok else "disconnected",
+            "auth": _service_init_state["auth"],
+            "verification_engine": _service_init_state["verification_engine"],
+        },
+        "database_detail": None if db_ok else db_detail,
     }
 
 
@@ -137,6 +190,7 @@ def health_ready():
     """Readiness probe: verifies database connectivity and readiness to serve traffic."""
     db_ok, db_detail, latency_ms = check_database_health()
     uptime = round(time.time() - _app_start_time, 2)
+    _service_init_state["database"] = "connected" if db_ok else "disconnected"
     payload = {
         "status": "ready" if db_ok else "unready",
         "service": "medverify-api",
@@ -146,6 +200,12 @@ def health_ready():
             "name": db_detail if db_ok else settings.database_name,
             "error": None if db_ok else db_detail,
             "latency_ms": latency_ms,
+        },
+        "services": {
+            "api": _service_init_state["api"],
+            "database": "connected" if db_ok else "disconnected",
+            "auth": _service_init_state["auth"],
+            "verification_engine": _service_init_state["verification_engine"],
         },
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "uptime_seconds": uptime,
