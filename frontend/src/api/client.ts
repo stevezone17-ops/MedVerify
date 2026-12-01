@@ -193,6 +193,7 @@ async function apiFetch<T>(path: string, options: FetchOptions = {}): Promise<T>
 export interface BackendHealthStatus {
   isAlive: boolean;
   isReady: boolean;
+  isInitializing?: boolean;
   databaseStatus: 'connected' | 'disconnected' | 'unknown';
   service: string;
   version?: string;
@@ -245,10 +246,12 @@ export async function checkBackendHealth(): Promise<BackendHealthStatus> {
     const readyRes = await fetchWithTimeout(readyUrl);
     const readyData = await readyRes.json().catch(() => ({}));
     const isReady = readyRes.status === 200 && readyData.status === 'ready';
+    const isInitializing = readyData.services?.api === 'initializing' || readyData.services?.database === 'initializing';
 
     return {
       isAlive: true,
       isReady,
+      isInitializing,
       databaseStatus: readyData.database?.status || (isReady ? 'connected' : 'disconnected'),
       service: readyData.service || 'medverify-api',
       version: readyData.version || liveData.version || '1.0.0',

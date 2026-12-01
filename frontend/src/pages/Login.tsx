@@ -668,11 +668,15 @@ export default function Login() {
               <span className="status-dot" />
               <span className="status-text">
                 {!healthStatus
-                  ? 'Checking MedVerify API connection...'
+                  ? 'Connecting to API'
                   : healthStatus.isAlive && healthStatus.isReady
                   ? 'API Server Online (Port 8001)'
+                  : healthStatus.isAlive && healthStatus.isInitializing
+                  ? 'Backend Initializing'
+                  : healthStatus.isAlive && healthStatus.databaseStatus === 'disconnected'
+                  ? 'Database Unavailable'
                   : healthStatus.isAlive
-                  ? 'API Online · Database Reconnecting'
+                  ? 'Backend Initializing'
                   : 'API Server Offline (Port 8001)'}
               </span>
             </div>
