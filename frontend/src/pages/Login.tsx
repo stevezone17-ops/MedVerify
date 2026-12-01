@@ -201,19 +201,26 @@ export default function Login() {
   const [errorState, setErrorState] = useState<NormalizedError | null>(null);
   const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [healthStatus, setHealthStatus] = useState<BackendHealthStatus | null>(null);
-  const [isCheckingHealth, setIsCheckingHealth] = useState(false);
+  const [isCheckingHealth, setIsCheckingHealth] = useState(true);
+  const [reconnectAttempt, setReconnectAttempt] = useState(0);
+  const reconnectTimerRef = useRef<number | null>(null);
+  const MAX_AUTO_RECONNECT_ATTEMPTS = 5;
 
   const isLoading = status === 'loading';
   const isSuccess = status === 'success';
 
-  const runHealthCheck = async () => {
+  const runHealthCheck = async (manual = false) => {
+    if (manual) {
+      setReconnectAttempt(0);
+    }
     setIsCheckingHealth(true);
     try {
       const h = await checkBackendHealth();
       setHealthStatus(h);
-      if (h.isAlive && h.isReady && errorState?.isRetryable) {
-        setErrorState(null);
-        if (status === 'error') setStatus('idle');
+      if (h.isAlive && h.isReady) {
+        setReconnectAttempt(0);
+        setErrorState((prev) => (prev?.isRetryable ? null : prev));
+        setStatus((prev) => (prev === 'error' ? 'idle' : prev));
       }
       return h;
     } catch {
@@ -225,7 +232,31 @@ export default function Login() {
 
   useEffect(() => {
     runHealthCheck();
+    return () => {
+      if (reconnectTimerRef.current) {
+        window.clearTimeout(reconnectTimerRef.current);
+      }
+    };
   }, []);
+
+  // Bounded exponential backoff reconnection when backend is offline or database is initializing
+  useEffect(() => {
+    if (!healthStatus) return;
+    if (healthStatus.isAlive && healthStatus.isReady) return;
+    if (reconnectAttempt >= MAX_AUTO_RECONNECT_ATTEMPTS) return;
+
+    const delayMs = Math.min(2000 * Math.pow(2, reconnectAttempt), 15000);
+    reconnectTimerRef.current = window.setTimeout(async () => {
+      setReconnectAttempt((prev) => prev + 1);
+      await runHealthCheck();
+    }, delayMs);
+
+    return () => {
+      if (reconnectTimerRef.current) {
+        window.clearTimeout(reconnectTimerRef.current);
+      }
+    };
+  }, [healthStatus, reconnectAttempt]);
 
   // Role routing & redirect parameter handling
   const navigateByRole = (overrideUser?: User | null) => {
@@ -647,13 +678,19 @@ export default function Login() {
             </div>
             <button
               type="button"
-              onClick={() => runHealthCheck()}
+              onClick={() => runHealthCheck(true)}
               disabled={isCheckingHealth}
               className="status-refresh-btn"
               title="Refresh connection status"
             >
               <RefreshCw size={11} className={isCheckingHealth ? 'animate-spin' : ''} />
-              <span>{isCheckingHealth ? 'Checking...' : 'Check'}</span>
+              <span>
+                {isCheckingHealth
+                  ? 'Checking...'
+                  : !healthStatus?.isReady && reconnectAttempt > 0 && reconnectAttempt < MAX_AUTO_RECONNECT_ATTEMPTS
+                  ? `Retrying (${reconnectAttempt}/${MAX_AUTO_RECONNECT_ATTEMPTS})`
+                  : 'Check'}
+              </span>
             </button>
           </div>
 
@@ -691,7 +728,7 @@ export default function Login() {
                           type="button"
                           className="error-retry-btn"
                           onClick={async () => {
-                            const h = await runHealthCheck();
+                            const h = await runHealthCheck(true);
                             if (h?.isAlive && h?.isReady) {
                               setErrorState(null);
                               setStatus('idle');

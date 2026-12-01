@@ -201,12 +201,25 @@ export interface BackendHealthStatus {
   error?: string;
 }
 
+const HEALTH_TIMEOUT_MS = 5000;
+
+async function fetchWithTimeout(url: string, timeoutMs = HEALTH_TIMEOUT_MS): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function checkBackendHealth(): Promise<BackendHealthStatus> {
   const liveUrl = buildEndpointUrl('/health/live');
   try {
-    const liveRes = await fetch(liveUrl, {
-      headers: { Accept: 'application/json' },
-    });
+    const liveRes = await fetchWithTimeout(liveUrl);
     if (!liveRes.ok) {
       return {
         isAlive: false,
@@ -229,9 +242,7 @@ export async function checkBackendHealth(): Promise<BackendHealthStatus> {
 
     // Backend is alive; now probe readiness
     const readyUrl = buildEndpointUrl('/health/ready');
-    const readyRes = await fetch(readyUrl, {
-      headers: { Accept: 'application/json' },
-    });
+    const readyRes = await fetchWithTimeout(readyUrl);
     const readyData = await readyRes.json().catch(() => ({}));
     const isReady = readyRes.status === 200 && readyData.status === 'ready';
 
@@ -246,12 +257,13 @@ export async function checkBackendHealth(): Promise<BackendHealthStatus> {
       error: isReady ? undefined : readyData.database?.error || 'Database service disconnected',
     };
   } catch (err: any) {
+    const isTimeout = err?.name === 'AbortError';
     return {
       isAlive: false,
       isReady: false,
       databaseStatus: 'unknown',
       service: 'medverify-api',
-      error: err?.message || 'Connection refused',
+      error: isTimeout ? 'Health check timed out' : err?.message || 'Connection refused',
     };
   }
 }
