@@ -14,7 +14,8 @@ from fastapi.responses import StreamingResponse
 from typing import Dict, Any
 
 from app.config import settings
-from app.services.auth_service import get_current_user, require_admin
+from app.db.repositories import verifications_repo
+from app.services.auth_service import get_current_user, require_admin, require_verification_access
 from app.services.llm.client import (
     GeminiServiceError,
     GeminiAuthError,
@@ -44,6 +45,19 @@ _MAX_CONCURRENT_AI_REQUESTS = 10
 _ai_semaphore = asyncio.Semaphore(_MAX_CONCURRENT_AI_REQUESTS)
 
 
+async def authorize_verification_context(verification_id: str | None, user: dict) -> None:
+    if verification_id:
+        record = await asyncio.to_thread(verifications_repo.get_by_id, verification_id)
+        if record:
+            require_verification_access(record, user)
+
+
+def chat_role(requested_role: str | None, user: dict) -> str:
+    if str(user.get("role", "")).lower() == "admin":
+        return "admin"
+    return "pharmacist" if requested_role == "pharmacist" else "user"
+
+
 # ---------------------------------------------------------------------------
 # Health Check (Public, Non-Sensitive)
 # ---------------------------------------------------------------------------
@@ -69,6 +83,7 @@ async def explain_verification(
     Executed asynchronously without blocking the FastAPI event loop.
     """
     user_id = str(current_user.get("_id") or current_user.get("id") or "user")
+    await authorize_verification_context(req.verification_id, current_user)
     timeout_sec = float(getattr(settings, "gemini_timeout_seconds", 35.0) or 35.0) + 10.0
 
     try:
@@ -121,6 +136,8 @@ async def ask_medverify(
     Safely executed in a worker thread under a concurrency semaphore.
     """
     user_id = str(current_user.get("_id") or current_user.get("id") or "user")
+    req.user_role = chat_role(req.user_role, current_user)
+    await authorize_verification_context(req.verification_id, current_user)
 
     if len(req.question) > 2500:
         raise HTTPException(
@@ -170,6 +187,8 @@ async def stream_medverify_chat(
 ):
     """Stream real-time tokens from Google Gemini conversational assistant."""
     user_id = str(current_user.get("_id") or current_user.get("id") or "user")
+    req.user_role = chat_role(req.user_role, current_user)
+    await authorize_verification_context(req.verification_id, current_user)
     try:
         generator = llm_service.stream_ask_medverify(req, user_id=user_id)
         return StreamingResponse(

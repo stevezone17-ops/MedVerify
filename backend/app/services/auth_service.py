@@ -9,6 +9,7 @@ import bcrypt
 from jose import jwt, JWTError
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from pymongo.errors import DuplicateKeyError
 
 from app.config import settings
 from app.db.repositories import profiles_repo
@@ -72,8 +73,7 @@ def decode_token(token: str) -> dict:
             user_resp = client.auth.get_user(token)
             if user_resp and user_resp.user:
                 u = user_resp.user
-                role = (u.user_metadata or {}).get("role", "user")
-                return {"sub": str(u.id), "email": u.email, "role": role}
+                return {"sub": str(u.id), "email": u.email}
         except Exception:
             pass
 
@@ -95,22 +95,27 @@ def get_current_user(creds: HTTPAuthorizationCredentials | None = Depends(_secur
     user = None
     if sub:
         user = profiles_repo.get_by_id(sub)
-    if not user and email:
-        user = profiles_repo.get_by_email(email)
-
     if user is None:
         # Auto-provision profile record if authenticated via external Supabase Auth
         if sub and email:
-            user = profiles_repo.create_user({
-                "id": sub,
-                "name": email.split("@")[0].capitalize(),
-                "email": email,
-                "role": payload.get("role", "user"),
-            })
+            try:
+                user = profiles_repo.create_user({
+                    "id": sub,
+                    "name": email.split("@")[0].capitalize(),
+                    "email": email,
+                    "role": "user",
+                })
+            except DuplicateKeyError as exc:
+                user = profiles_repo.get_by_id(sub)
+                if user is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="This email is already associated with a different account.",
+                    ) from exc
         else:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found.")
 
-    if user.get("status") == "disabled":
+    if str(user.get("status", "active")).lower() == "disabled":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is disabled. Contact an administrator.")
 
     return user
@@ -119,16 +124,30 @@ def get_current_user(creds: HTTPAuthorizationCredentials | None = Depends(_secur
 def get_optional_current_user(creds: HTTPAuthorizationCredentials | None = Depends(_security)) -> dict | None:
     if creds is None:
         return None
-    try:
-        return get_current_user(creds)
-    except Exception:
-        return None
+    return get_current_user(creds)
 
 
 def require_admin(user: dict = Depends(get_current_user)) -> dict:
     if str(user.get("role", "")).lower() != "admin":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required.")
     return user
+
+
+def require_verification_access(record: dict, user: dict | None) -> None:
+    owner_id = record.get("user_id")
+    owner_email = record.get("user_email")
+    if not owner_id and not owner_email:
+        return
+    if user is None:
+        raise HTTPException(status_code=401, detail="Authentication required to view this verification record.")
+    if str(user.get("role", "")).lower() == "admin":
+        return
+    user_id = str(user.get("_id") or user.get("id"))
+    if owner_id and str(owner_id) == user_id:
+        return
+    if not owner_id and str(owner_email).casefold() == str(user.get("email", "")).casefold():
+        return
+    raise HTTPException(status_code=403, detail="Access denied to this verification record.")
 
 
 def require_authenticated_user(user: dict = Depends(get_current_user)) -> dict:

@@ -65,7 +65,7 @@ def test_readiness_reports_503_on_database_failure(client):
         data_ready = resp_ready.json()
         assert data_ready["status"] == "unready"
         assert data_ready["database"]["status"] == "disconnected"
-        assert "Simulated MongoDB outage" in data_ready["database"]["error"]
+        assert data_ready["database"]["error"] == "Database connection unavailable."
 
         resp_health = client.get("/health")
         assert resp_health.status_code == 200

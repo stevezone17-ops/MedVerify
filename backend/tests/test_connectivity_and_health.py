@@ -53,7 +53,7 @@ def test_health_ready_endpoint_degraded_simulation():
         data = resp.json()
         assert data["status"] == "unready"
         assert data["database"]["status"] == "disconnected"
-        assert "connection refused" in data["database"]["error"]
+        assert data["database"]["error"] == "Database connection unavailable."
         assert data["database"]["latency_ms"] == 2001.5
 
 

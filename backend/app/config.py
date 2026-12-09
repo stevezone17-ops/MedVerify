@@ -2,6 +2,8 @@
 
 from pydantic_settings import BaseSettings
 
+DEVELOPMENT_JWT_SECRET = "dev_secret_replace_in_production"
+
 
 class Settings(BaseSettings):
     """Central configuration. Values come from .env or the process environment."""
@@ -38,7 +40,7 @@ class Settings(BaseSettings):
         return os.environ.get("ENABLE_DEMO_AUTH", "").strip().lower() == "true"
 
     # Security & CORS
-    jwt_secret: str = "dev_secret_replace_in_production"
+    jwt_secret: str = DEVELOPMENT_JWT_SECRET
     jwt_algorithm: str = "HS256"
     jwt_expiry_minutes: int = 60
     frontend_url: str = "http://127.0.0.1:5173"

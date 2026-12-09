@@ -4,6 +4,7 @@ import logging
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Depends, status
+from pymongo.errors import DuplicateKeyError
 
 from app.config import settings
 from app.db.repositories import profiles_repo
@@ -28,13 +29,16 @@ def register(body: UserCreate):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered.")
 
     now = datetime.now(timezone.utc)
-    role = body.role if body.role in ("user", "admin") else "user"
-    user_doc = profiles_repo.create_user({
-        "name": body.name,
-        "email": body.email,
-        "password_hash": hash_password(body.password),
-        "role": role,
-    })
+    role = "user"
+    try:
+        user_doc = profiles_repo.create_user({
+            "name": body.name,
+            "email": body.email,
+            "password_hash": hash_password(body.password),
+            "role": role,
+        })
+    except DuplicateKeyError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email already registered.") from exc
 
     user_id = str(user_doc["id"])
     token = create_token(user_id, role)

@@ -12,7 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pymongo.errors import PyMongoError
 
-from app.config import settings
+from app.config import DEVELOPMENT_JWT_SECRET, settings
 from app.database import ensure_indexes_with_retry, check_database_health, close_client
 from app.routes import verification, history, medicines, auth, admin, user, reports, cabinet, notifications, ai, image_verification
 from app.services.auth_service import ensure_demo_accounts
@@ -62,6 +62,11 @@ _service_init_state = {
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Run startup tasks before the app begins serving requests."""
+    if settings.app_env.strip().lower() == "production" and (
+        not settings.jwt_secret.strip() or settings.jwt_secret == DEVELOPMENT_JWT_SECRET
+    ):
+        raise RuntimeError("Set a private JWT_SECRET before starting MedVerify in production.")
+
     logger.info("Initializing MedVerify backend service (version=1.0.0)...")
     _service_init_state["api"] = "ready"
     db_ok, attempts = ensure_indexes_with_retry(max_retries=3, base_delay=0.5)
@@ -171,7 +176,7 @@ app.include_router(image_verification.router)
 @app.get("/api/health", tags=["Health"])
 def health():
     """General health status."""
-    db_ok, db_detail, latency_ms = check_database_health()
+    db_ok, _, latency_ms = check_database_health()
     return {
         "status": "ok" if db_ok else "degraded",
         "service": "medverify-api",
@@ -184,7 +189,7 @@ def health():
             "auth": _service_init_state["auth"],
             "verification_engine": _service_init_state["verification_engine"],
         },
-        "database_detail": None if db_ok else db_detail,
+        "database_detail": None if db_ok else "Database connection unavailable.",
     }
 
 
@@ -216,7 +221,7 @@ def health_ready():
         "database": {
             "status": "connected" if db_ok else "disconnected",
             "name": db_detail if db_ok else settings.database_name,
-            "error": None if db_ok else db_detail,
+            "error": None if db_ok else "Database connection unavailable.",
             "latency_ms": latency_ms,
         },
         "services": {
