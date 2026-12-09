@@ -13,6 +13,7 @@ from fastapi import (
     Response,
     status,
 )
+from starlette.concurrency import run_in_threadpool
 
 from app.schemas.image_verification import (
     UploadedImageMetadata,
@@ -29,6 +30,7 @@ from app.services.image_service import (
     image_service,
     image_rate_limiter,
     MAX_BATCH_FILES,
+    MAX_IMAGE_SIZE_BYTES,
 )
 from app.services.image_analysis_service import image_analysis_service
 
@@ -83,8 +85,9 @@ async def upload_packaging_images(
     for idx, upload_file in enumerate(files):
         slot = slots[idx] if idx < len(slots) and slots[idx] else "general"
         try:
-            content = await upload_file.read()
-            meta = image_service.save_image(
+            content = await upload_file.read(MAX_IMAGE_SIZE_BYTES + 1)
+            meta = await run_in_threadpool(
+                image_service.save_image,
                 content=content,
                 user_id=user_id,
                 batch_id=resolved_batch_id,
@@ -96,11 +99,6 @@ async def upload_packaging_images(
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"File '{upload_file.filename}': {str(val_err)}",
-            )
-        except Exception as exc:
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Failed to process and store image '{upload_file.filename}': {exc}",
             )
 
     return ImageUploadBatchResponse(
@@ -140,11 +138,6 @@ def get_packaging_image(
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Packaging image file is missing or has expired from retention.",
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Internal error retrieving image: {exc}",
         )
 
     headers = {
@@ -206,11 +199,6 @@ def analyze_packaging_images(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=str(p_err),
         )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Image analysis error: {exc}",
-        )
 
 
 @router.get("/analysis/{analysis_id}", response_model=ImageAnalysisResult)
@@ -260,8 +248,13 @@ def confirm_and_verify_image(
             user_id=user_id,
             is_admin=is_admin,
         )
-    except (ValueError, PermissionError) as err:
+    except ValueError as err:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(err)) from err
+    except PermissionError as err:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(err))
+
+    if analysis.batch_id != req.batch_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Analysis does not belong to this batch.")
 
     # 2. Build canonical verification identifier from confirmed fields
     cf = req.confirmed_fields
@@ -299,13 +292,7 @@ def confirm_and_verify_image(
         method="IMAGE_VERIFICATION",
     )
 
-    try:
-        verification_result = verify_medicine(verify_req, user=current_user)
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Verification engine failure: {exc}",
-        )
+    verification_result = verify_medicine(verify_req, user=current_user)
 
     # 4. Associate the verification record with image analysis & packaging observations
     verifications_col().update_one(

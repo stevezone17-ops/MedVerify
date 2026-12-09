@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Optional, Any
+from typing import Any
 from app.db.supabase_client import get_supabase_client
 from app.utils.timestamps import to_iso_utc
 
@@ -20,7 +20,7 @@ class ReportsRepository:
 
     def create(self, data: dict[str, Any]) -> dict[str, Any]:
         """Submit a new report."""
-        report_id = str(data.get("id") or f"rep_{uuid.uuid4().hex[:10]}")
+        report_id = str(data.get("id") or uuid.uuid4())
         now = datetime.now(timezone.utc)
         doc = {
             "id": report_id,
@@ -35,13 +35,8 @@ class ReportsRepository:
         client = get_supabase_client()
         if client:
             try:
-                supa_data = {**doc}
-                if doc.get("user_id"):
-                    try:
-                        uuid.UUID(str(doc["user_id"]))
-                    except ValueError:
-                        supa_data["user_id"] = None
-                res = client.table("reports").insert(supa_data).execute()
+                uuid.UUID(str(doc["user_id"]))
+                res = client.table("reports").insert(doc).execute()
                 if res.data:
                     return res.data[0]
             except Exception as exc:
@@ -52,18 +47,18 @@ class ReportsRepository:
 
     def list_reports(self, user_id: str | None = None) -> list[dict[str, Any]]:
         """List reports, optionally scoped to a user."""
+        reports = [r for r in _reports_store if user_id is None or r.get("user_id") == user_id]
         client = get_supabase_client()
         if client:
             try:
                 q = client.table("reports").select("*")
                 if user_id:
+                    uuid.UUID(user_id)
                     q = q.eq("user_id", user_id)
                 res = q.order("created_at", desc=True).execute()
-                if res.data:
-                    return res.data
+                reports.extend(res.data or [])
             except Exception as exc:
                 logger.warning("Supabase list_reports failed: %s", exc)
 
-        if user_id:
-            return [r for r in _reports_store if r.get("user_id") == user_id]
-        return _reports_store
+        by_id = {report["id"]: report for report in reports}
+        return sorted(by_id.values(), key=lambda report: report["created_at"], reverse=True)

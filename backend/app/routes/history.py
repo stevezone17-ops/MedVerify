@@ -8,7 +8,7 @@ from app.schemas.verification import (
     VerificationListItem,
     VerificationHistoryResponse,
 )
-from app.services.auth_service import require_admin, get_optional_current_user
+from app.services.auth_service import require_admin, get_optional_current_user, require_verification_access
 
 router = APIRouter(prefix="/api", tags=["History"])
 
@@ -40,21 +40,6 @@ def get_verification(
     if not doc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Verification not found.")
 
-    # Access control: If record is tied to a user, enforce that requester is that user or an admin
-    record_user_id = doc.get("user_id")
-    if record_user_id:
-        if not current_user:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Authentication required to view this verification record.",
-            )
-        current_id = str(current_user.get("_id") or current_user.get("id"))
-        is_admin = str(current_user.get("role", "")).lower() == "admin"
-        if not is_admin and current_id != str(record_user_id):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Access denied to this verification record.",
-            )
-
+    require_verification_access(doc, current_user)
     return VerificationResult(**doc)
 

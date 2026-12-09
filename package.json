@@ -1,0 +1,13 @@
+{
+  "name": "medverify",
+  "private": true,
+  "version": "1.0.0",
+  "description": "MedVerify — Counterfeit Medicine Detection & Verification Platform",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "start": "node scripts/dev.mjs",
+    "stop": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./stop.ps1",
+    "diagnose": "powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./diagnose.ps1",
+    "build": "npm --prefix frontend run build"
+  }
+}

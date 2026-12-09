@@ -86,11 +86,9 @@ async function sleep(ms: number): Promise<void> {
 
 async function apiFetch<T>(path: string, options: FetchOptions = {}): Promise<T> {
   const token = localStorage.getItem('medverify_token');
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...((options.headers as Record<string, string>) || {}),
-  };
-  if (token) headers['Authorization'] = `Bearer ${token}`;
+  const headers = new Headers(options.headers);
+  if (!headers.has('Content-Type')) headers.set('Content-Type', 'application/json');
+  if (token && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${token}`);
 
   const url = buildEndpointUrl(path);
   const method = (options.method || 'GET').toUpperCase();
@@ -101,19 +99,25 @@ async function apiFetch<T>(path: string, options: FetchOptions = {}): Promise<T>
   let attempt = 0;
   while (true) {
     const controller = new AbortController();
+    const callerSignal = options.signal;
+    const abortFromCaller = () => controller.abort(callerSignal?.reason);
+    if (callerSignal?.aborted) abortFromCaller();
+    callerSignal?.addEventListener('abort', abortFromCaller, { once: true });
     const timeoutTimer = setTimeout(() => controller.abort(), timeoutMs);
 
     try {
       const res = await fetch(url, {
         ...options,
         headers,
-        signal: options.signal || controller.signal,
+        signal: controller.signal,
       });
-      clearTimeout(timeoutTimer);
 
       if (!res.ok) {
-        const body = await res.json().catch(() => ({}));
-        const rawDetail = body.detail || body.error?.message || `HTTP ${res.status}`;
+        const body = await res.json().catch((error) => {
+          if (controller.signal.aborted) throw error;
+          return {};
+        });
+        const rawDetail = body?.detail || body?.error?.message || `HTTP ${res.status}`;
         const errorDetail = typeof rawDetail === 'string' ? rawDetail : JSON.stringify(rawDetail);
 
         let code: ApiErrorCode = 'UNKNOWN';
@@ -150,14 +154,14 @@ async function apiFetch<T>(path: string, options: FetchOptions = {}): Promise<T>
 
       return (await res.json()) as T;
     } catch (err: any) {
-      clearTimeout(timeoutTimer);
+      if (callerSignal?.aborted) throw callerSignal.reason;
 
       // If already a MedVerifyApiError thrown above, rethrow
       if (err instanceof MedVerifyApiError) {
         throw err;
       }
 
-      const isAbort = err.name === 'AbortError';
+      const isAbort = controller.signal.aborted;
       const isNet =
         isAbort ||
         err.name === 'TypeError' ||
@@ -182,6 +186,9 @@ async function apiFetch<T>(path: string, options: FetchOptions = {}): Promise<T>
         url,
         isNetworkError: true,
       });
+    } finally {
+      clearTimeout(timeoutTimer);
+      callerSignal?.removeEventListener('abort', abortFromCaller);
     }
   }
 }
@@ -193,6 +200,7 @@ async function apiFetch<T>(path: string, options: FetchOptions = {}): Promise<T>
 export interface BackendHealthStatus {
   isAlive: boolean;
   isReady: boolean;
+  isInitializing?: boolean;
   databaseStatus: 'connected' | 'disconnected' | 'unknown';
   service: string;
   version?: string;
@@ -201,12 +209,31 @@ export interface BackendHealthStatus {
   error?: string;
 }
 
+const HEALTH_TIMEOUT_MS = 5000;
+
+async function fetchHealthJson(url: string) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), HEALTH_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+    const data = await response.json().catch((error) => {
+      if (controller.signal.aborted) throw error;
+      return {};
+    });
+    return { response, data: data ?? {} };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function checkBackendHealth(): Promise<BackendHealthStatus> {
   const liveUrl = buildEndpointUrl('/health/live');
+  let isAlive = false;
   try {
-    const liveRes = await fetch(liveUrl, {
-      headers: { Accept: 'application/json' },
-    });
+    const { response: liveRes, data: liveData } = await fetchHealthJson(liveUrl);
     if (!liveRes.ok) {
       return {
         isAlive: false,
@@ -216,7 +243,6 @@ export async function checkBackendHealth(): Promise<BackendHealthStatus> {
         error: `Liveness returned HTTP ${liveRes.status}`,
       };
     }
-    const liveData = await liveRes.json().catch(() => ({}));
     if (liveData.status !== 'alive') {
       return {
         isAlive: false,
@@ -227,17 +253,16 @@ export async function checkBackendHealth(): Promise<BackendHealthStatus> {
       };
     }
 
-    // Backend is alive; now probe readiness
+    isAlive = true;
     const readyUrl = buildEndpointUrl('/health/ready');
-    const readyRes = await fetch(readyUrl, {
-      headers: { Accept: 'application/json' },
-    });
-    const readyData = await readyRes.json().catch(() => ({}));
+    const { response: readyRes, data: readyData } = await fetchHealthJson(readyUrl);
     const isReady = readyRes.status === 200 && readyData.status === 'ready';
+    const isInitializing = readyData.services?.api === 'initializing' || readyData.services?.database === 'initializing';
 
     return {
       isAlive: true,
       isReady,
+      isInitializing,
       databaseStatus: readyData.database?.status || (isReady ? 'connected' : 'disconnected'),
       service: readyData.service || 'medverify-api',
       version: readyData.version || liveData.version || '1.0.0',
@@ -246,12 +271,13 @@ export async function checkBackendHealth(): Promise<BackendHealthStatus> {
       error: isReady ? undefined : readyData.database?.error || 'Database service disconnected',
     };
   } catch (err: any) {
+    const isTimeout = err?.name === 'AbortError';
     return {
-      isAlive: false,
+      isAlive,
       isReady: false,
       databaseStatus: 'unknown',
       service: 'medverify-api',
-      error: err?.message || 'Connection refused',
+      error: isTimeout ? `${isAlive ? 'Readiness' : 'Liveness'} check timed out` : err?.message || 'Connection refused',
     };
   }
 }
@@ -529,13 +555,13 @@ export async function login(email: string, password: string): Promise<AuthRespon
         const uid = data.user.id;
 
         // Fetch user profile from Supabase profiles table
-        let role: 'user' | 'admin' = (data.user.user_metadata?.role as any) || 'user';
+        let role: 'user' | 'admin' = 'user';
         let name = data.user.user_metadata?.full_name || data.user.user_metadata?.name || cleanEmail.split('@')[0];
 
         try {
           const profileRes = await supabase.from('profiles').select('*').eq('id', uid).maybeSingle();
           if (profileRes.data) {
-            role = profileRes.data.role === 'admin' ? 'admin' : 'user';
+            role = String(profileRes.data.role).toLowerCase() === 'admin' ? 'admin' : 'user';
             name = profileRes.data.full_name || profileRes.data.name || name;
           }
         } catch (pErr) {

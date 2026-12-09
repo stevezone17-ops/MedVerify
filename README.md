@@ -15,23 +15,62 @@ MedVerify is a production-grade pharmaceutical verification platform designed to
 
 ---
 
-## Development Quick Start
+## One-Command Startup, Shutdown & Diagnostics (Windows)
 
-MedVerify features a unified, zero-conflict development launcher:
+MedVerify provides a fully automated, single-command launcher that handles environment validation, Python virtual environment creation/verification, dependency installation, backend readiness checks, and frontend startup without manual `Activate.ps1` activation:
 
-```powershell
-# Start backend and frontend with automated readiness verification
-.\start-dev.ps1
+```bat
+:: Option A: Windows one-command launcher (opens http://127.0.0.1:5173 in browser)
+.\start.bat
 
-# Stop all background development processes and free ports
-.\stop-dev.ps1
+:: Option B: Cross-platform unified launcher from project root (stops both on Ctrl+C)
+npm run dev
+
+:: Headless startup (without opening browser)
+.\start.bat -NoBrowser
+
+:: Safe shutdown (stops only MedVerify-owned processes on ports 8001 and 5173)
+.\stop.bat
+
+:: Restart
+.\stop.bat && .\start.bat
+
+:: Full environment & connectivity diagnostics
+.\diagnose.bat
 ```
 
-- **Frontend Application**: `http://localhost:5173`
+### Development Demo Accounts (Non-Production)
+Demo accounts are automatically and idempotently initialized on startup when `APP_ENV` is not `production` (or when `ENABLE_DEMO_AUTH=true`):
+- **Administrator**: `admin@medverify.demo` / `admin123`
+- **Regular User / Pharmacist**: `user@medverify.demo` / `user123`
+
+### First-Time Installation
+1. Ensure **Python 3.10+** and **Node.js 18+** are installed and available on `PATH`.
+2. Ensure **MongoDB** is running locally on `127.0.0.1:27017` (or configure `DATABASE_BACKEND=supabase` in `backend/.env`).
+3. Run `.\start.bat`. It automatically:
+   - Creates `backend/.env` and `frontend/.env` from `.env.example` templates if missing.
+   - Detects or creates `backend/.venv` and installs missing packages from `backend/requirements.txt`.
+   - Installs missing frontend packages in `frontend/node_modules`.
+   - Starts the FastAPI backend on `http://127.0.0.1:8001` and waits for `/health/live` and `/health/ready`.
+   - Starts the Vite frontend on `http://127.0.0.1:5173` (with `/api` and `/health` proxied to `127.0.0.1:8001`).
+
+### Service Configuration & Log Locations
+- **Frontend Application**: `http://127.0.0.1:5173`
 - **Backend API Server**: `http://127.0.0.1:8001`
 - **Interactive API Docs**: `http://127.0.0.1:8001/docs`
 - **System Readiness Probe**: `http://127.0.0.1:8001/health/ready`
 - **System Liveness Probe**: `http://127.0.0.1:8001/health/live`
+- **Centralized Logs**: `logs/startup.log`, `logs/backend.log`, `logs/backend.err.log`, `logs/frontend.log`, `logs/frontend.err.log`
+
+### Environment Configuration
+- Root template: [`.env.example`](.env.example)
+- Backend config: `backend/.env.example` → `backend/.env` (`BACKEND_HOST=127.0.0.1`, `BACKEND_PORT=8001`, `FRONTEND_URL=http://127.0.0.1:5173`)
+- Frontend config: `frontend/.env.example` → `frontend/.env` (`VITE_API_URL=` empty in dev to use Vite's reverse proxy)
+
+### Troubleshooting
+- Run `.\diagnose.bat` to verify Python, Node.js, `.venv` integrity, dependencies, `.env` files, ports `8001`/`5173`/`27017`, backend health, frontend connectivity, and `/api/auth/*` reachability.
+- If port `8001` or `5173` is occupied by a stale MedVerify process, run `.\stop.bat`. If occupied by another application, stop that application before starting MedVerify.
+- If `backend/.venv` is corrupted, run `.\start.bat -RecreateVenv`.
 
 Detailed infrastructure documentation:
 - [`LOCAL_DEVELOPMENT_SETUP.md`](LOCAL_DEVELOPMENT_SETUP.md) — Prerequisites, configuration, demo accounts, and troubleshooting.

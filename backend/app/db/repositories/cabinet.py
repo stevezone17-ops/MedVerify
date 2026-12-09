@@ -6,6 +6,7 @@ import logging
 import uuid
 from datetime import datetime, timezone
 from typing import Optional, Any
+from pymongo import ReturnDocument
 from app.db.supabase_client import get_supabase_client
 from app.database import cabinet_col
 from app.utils.timestamps import to_iso_utc
@@ -94,10 +95,12 @@ class CabinetRepository:
         updates["updated_at"] = to_iso_utc(datetime.now(timezone.utc))
 
         # Update in MongoDB
+        mongo_entry = None
         try:
-            cabinet_col().update_one(
+            mongo_entry = cabinet_col().find_one_and_update(
                 {"$or": [{"id": cabinet_id}, {"_id": cabinet_id}], "user_id": user_id},
                 {"$set": updates},
+                return_document=ReturnDocument.AFTER,
             )
         except Exception as mongo_err:
             logger.warning("MongoDB cabinet update warning: %s", mongo_err)
@@ -122,6 +125,10 @@ class CabinetRepository:
             if c.get("id") == cabinet_id and c.get("user_id") == user_id:
                 c.update(updates)
                 return c
+        if mongo_entry:
+            mongo_entry["id"] = str(mongo_entry.get("id") or mongo_entry["_id"])
+            mongo_entry.pop("_id", None)
+            return mongo_entry
         return None
 
     def remove(self, cabinet_id: str, user_id: str) -> bool:
@@ -137,14 +144,16 @@ class CabinetRepository:
         except Exception as mongo_err:
             logger.warning("MongoDB cabinet remove warning: %s", mongo_err)
 
+        removed_from_supabase = False
         client = get_supabase_client()
         if client:
             try:
-                client.table("medicine_cabinet").delete().eq("id", cabinet_id).eq("user_id", user_id).execute()
+                result = client.table("medicine_cabinet").delete().eq("id", cabinet_id).eq("user_id", user_id).execute()
+                removed_from_supabase = bool(result.data)
             except Exception as exc:
                 logger.warning("Supabase cabinet remove failed: %s", exc)
 
         global _cabinet_store
         before = len(_cabinet_store)
         _cabinet_store = [c for c in _cabinet_store if not (c.get("id") == cabinet_id and c.get("user_id") == user_id)]
-        return removed_from_mongo or (len(_cabinet_store) < before)
+        return removed_from_mongo or removed_from_supabase or (len(_cabinet_store) < before)

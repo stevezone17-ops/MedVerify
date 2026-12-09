@@ -91,7 +91,7 @@ if ($backendListening) {
 else {
     Write-Host '  Starting FastAPI backend on http://127.0.0.1:8001...' -ForegroundColor Cyan
     $backendProcess = Start-Process -FilePath $pythonExe `
-        -ArgumentList '-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', '8001', '--reload' `
+        -ArgumentList '-m', 'uvicorn', 'app.main:app', '--app-dir', "`"$backendDir`"", '--host', '127.0.0.1', '--port', '8001', '--reload' `
         -WorkingDirectory $backendDir `
         -PassThru
 
