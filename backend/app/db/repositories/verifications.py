@@ -127,10 +127,15 @@ class VerificationsRepository:
         client = get_supabase_client()
         if client:
             try:
+                try:
+                    uuid.UUID(verification_id)
+                    id_column = "id"
+                except ValueError:
+                    id_column = "legacy_id"
                 res = (
                     client.table("verification_records")
                     .select("*")
-                    .or_(f"id.eq.{verification_id},legacy_id.eq.{verification_id}")
+                    .eq(id_column, verification_id)
                     .limit(1)
                     .execute()
                 )
